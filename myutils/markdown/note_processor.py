@@ -173,7 +173,7 @@ class NoteParser:
         target_heading: str | None = None,
         tab_size: int = 4,
     ) -> dict:
-        """インデントを保持して箇条書き・タスクをツリー化する。"""
+        """箇条書き・タスク・メモの階層構造を抽出する。"""
         if target_heading is None:
             content = self.note.content
         else:
@@ -182,9 +182,13 @@ class NoteParser:
             )
 
         if not content:
-            return {"bullets": [], "tasks": []}
+            return {
+                "bullets": [],
+                "tasks": [],
+                "items": [],
+            }
 
-        flat_tasks: list[dict] = []
+        flat_items: list[dict] = []
         flat_bullets: list[dict] = []
 
         for line in content.splitlines():
@@ -204,40 +208,49 @@ class NoteParser:
             )
 
             if task_match:
-                text = task_match.group(2) or ""
+                text = (task_match.group(2) or "").strip()
 
-                if text.strip():
-                    flat_tasks.append(
-                        {
-                            "text": text.strip(),
-                            "completed": (
-                                task_match.group(1).strip()
-                                != ""
-                            ),
-                            "indent": indent_spaces,
-                            "children": [],
-                        }
-                    )
+                if text:
+                    flat_items.append({
+                        "text": text,
+                        "type": "task",
+                        "completed": (
+                            task_match.group(1).strip() != ""
+                        ),
+                        "indent": indent_spaces,
+                        "children": [],
+                    })
+
                 continue
 
             bullet_match = re.match(
                 r"^[-*+]\s+(.*)",
                 stripped_line,
             )
+
             if bullet_match:
                 text = bullet_match.group(1).strip()
-                if text:
-                    flat_bullets.append(
-                        {
-                            "text": text,
-                            "indent": indent_spaces,
-                        }
-                    )
 
-        task_tree: list[dict] = []
+                if text:
+                    item = {
+                        "text": text,
+                        "type": "memo",
+                        "indent": indent_spaces,
+                        "children": [],
+                    }
+                    flat_items.append(item)
+
+                    # 既存の箇条書き抽出との互換性を維持する
+                    flat_bullets.append({
+                        "text": text,
+                        "indent": indent_spaces,
+                    })
+
+        # タスクとメモを同じスタックでツリー化する
+        items: list[dict] = []
         stack: list[tuple[int, dict]] = []
 
-        for item in flat_tasks:
+        for item in flat_items:
             indent = item["indent"]
 
             while stack and stack[-1][0] >= indent:
@@ -246,45 +259,49 @@ class NoteParser:
             if stack:
                 stack[-1][1]["children"].append(item)
             else:
-                task_tree.append(item)
+                items.append(item)
 
             stack.append((indent, item))
 
+        # 既存APIの tasks には、トップレベルのタスクだけを返す
+        tasks = [
+            item
+            for item in items
+            if item["type"] == "task"
+        ]
+
         return {
             "bullets": flat_bullets,
-            "tasks": task_tree,
+            "tasks": tasks,
+            "items": items,
         }
 
+    
     def parse_tasks_to_tree(
         self,
         tasks: list[dict],
     ) -> list[dict]:
-        """
-        タスク本文からtag/minutes/start_timeを抽出する。
-
-        重要:
-        旧実装と同じく、childrenは再帰解析せずそのまま保持する。
-        これにより「メールを読む」のような子タスク本文を失わない。
-        """
+        """親タスクの予定情報を抽出し、子タスクとメモを保持する。"""
         tree: list[dict] = []
 
         for item in tasks:
-            text = item.get("text", "")
+            if item.get("type", "task") != "task":
+                continue
+
             parsed = MarkdownUtils.parse_tag_time_line_with_start(
-                text
+                item.get("text", "")
             )
 
-            if parsed:
-                children = item.get("children", [])
+            if not parsed:
+                continue
 
-                tree.append(
-                    {
-                        "tag": parsed["tag"],
-                        "minutes": parsed["minutes"],
-                        "start_time": parsed["start_time"],
-                        "children": children,
-                    }
-                )
+            tree.append({
+                "tag": parsed["tag"],
+                "minutes": parsed["minutes"],
+                "start_time": parsed["start_time"],
+                "completed": item.get("completed", False),
+                "children": item.get("children", []),
+            })
 
         return tree
 

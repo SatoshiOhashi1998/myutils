@@ -111,6 +111,28 @@ def _video_row_to_dict(row):
         "thumbnail_high": row[7],
     }
 
+def _duration_seconds_to_iso8601(seconds):
+    """秒数をYouTube API形式のISO 8601 durationに変換する。"""
+    if seconds is None:
+        return None
+
+    seconds = int(seconds)
+
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    parts = ["PT"]
+
+    if hours:
+        parts.append(f"{hours}H")
+
+    if minutes:
+        parts.append(f"{minutes}M")
+
+    if seconds or not hours and not minutes:
+        parts.append(f"{seconds}S")
+
+    return "".join(parts)
 
 # ============================================================
 # YouTube API
@@ -902,10 +924,95 @@ class YouTubeAPI:
         print(
             f"[YouTubeAPI] get_video_details_with_cache: video_id={video_id}"
         )
-        print(
-            "[Cache] video_details -> NOT_CHECKED "
-            "(current implementation fetches from API)"
-        )
+
+        # --------------------------------------------------------
+        # Cache check
+        # --------------------------------------------------------
+
+        row = self.db.get_video_by_id(video_id)
+
+        if row:
+            print("[Cache] video_details -> HIT")
+
+            # videosテーブルのカラム順:
+            # video_id, title, channel_id, published_at, duration,
+            # thumbnail_default, thumbnail_medium, thumbnail_high
+
+            cached_video = _video_row_to_dict(row)
+
+            channel = self.db.get_channel_by_id(
+                cached_video["channel_id"]
+            )
+
+            if channel:
+                channel_title = channel[1]
+            else:
+                # チャンネル情報がDBにない場合もAPIを呼ばない
+                channel_title = cached_video["channel_id"]
+
+            # ----------------------------------------------------
+            # Build API-like response from DB cache
+            # ----------------------------------------------------
+
+            snippet = {
+                "title": cached_video["title"],
+                "channelId": cached_video["channel_id"],
+                "channelTitle": channel_title,
+                "publishedAt": cached_video["published_at"],
+                "thumbnails": {},
+            }
+
+            thumbnail_map = {
+                "default": cached_video["thumbnail_default"],
+                "medium": cached_video["thumbnail_medium"],
+                "high": cached_video["thumbnail_high"],
+            }
+
+            for name, url in thumbnail_map.items():
+                if url:
+                    snippet["thumbnails"][name] = {
+                        "url": url,
+                    }
+
+            # highが未保存の場合はmedium/defaultを代用
+            if "high" not in snippet["thumbnails"]:
+                for fallback in ("medium", "default"):
+                    if fallback in snippet["thumbnails"]:
+                        snippet["thumbnails"]["high"] = (
+                            snippet["thumbnails"][fallback]
+                        )
+                        break
+
+            item = {
+                "id": video_id,
+            }
+
+            requested_parts = {
+                value.strip()
+                for value in part.split(",")
+            }
+
+            if "snippet" in requested_parts:
+                item["snippet"] = snippet
+
+            if "contentDetails" in requested_parts:
+                duration = _duration_seconds_to_iso8601(
+                    cached_video["duration"]
+                )
+
+                item["contentDetails"] = {}
+
+                if duration is not None:
+                    item["contentDetails"]["duration"] = duration
+
+            print("[Result] source=DB")
+            return item
+
+        # --------------------------------------------------------
+        # Cache miss -> YouTube API
+        # --------------------------------------------------------
+
+        print("[Cache] video_details -> MISS")
 
         item = self.get_video_details(
             video_id,
@@ -924,17 +1031,33 @@ class YouTubeAPI:
             print("[Result] source=API db_update=SKIPPED")
             return item
 
+        # --------------------------------------------------------
+        # Save channel
+        # --------------------------------------------------------
+
         self.db.insert_channel(
             channel_id,
             channel_title,
         )
-        print(f"[DB] channel -> INSERT/IGNORE: channel_id={channel_id}")
+
+        print(
+            f"[DB] channel -> INSERT/IGNORE: channel_id={channel_id}"
+        )
+
+        # --------------------------------------------------------
+        # Save video
+        # --------------------------------------------------------
 
         video = video_from_api_item(item)
+
         self.db.upsert_video(video)
-        print(f"[DB] video -> UPSERT: video_id={video_id}")
+
+        print(
+            f"[DB] video -> UPSERT: video_id={video_id}"
+        )
 
         print("[Result] source=API db_update=COMPLETE")
+
         return item
 
 
