@@ -2,7 +2,7 @@
 # ---------------------------------------------
 # YouTube Data API
 
-from datetime import datetime
+from datetime import date, datetime, time, timezone
 
 from .converters import (
     channel_from_api_item,
@@ -12,14 +12,52 @@ from .converters import (
 )
 
 
-def _to_utc_z(value):
+def to_utc_z(value, end_date=False):
+    """Convert a date/time value to a UTC RFC 3339 string ending in Z.
+
+    Naive datetime values and naive ISO datetime strings are treated as UTC
+    for backward compatibility. Date-only values represent midnight unless
+    end_date is True, in which case they represent the final second of that
+    day. ISO datetime strings with an explicit offset are converted to UTC.
+    """
+    if value is None:
+        return None
+
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt = value
+    elif isinstance(value, date):
+        dt = datetime.combine(
+            value,
+            time(23, 59, 59) if end_date else time.min,
+        )
+    elif isinstance(value, str):
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError:
+            try:
+                dt = datetime.fromisoformat(
+                    value[:-1] + "+00:00" if value.endswith("Z") else value
+                )
+            except ValueError:
+                return value if value.endswith("Z") else value + "Z"
+        else:
+            dt = datetime.combine(
+                parsed_date,
+                time(23, 59, 59) if end_date else time.min,
+            )
+    else:
+        return value
 
-    if isinstance(value, str) and not value.endswith("Z"):
-        return value + "Z"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
 
-    return value
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Backward-compatible private alias used internally by this module.
+_to_utc_z = to_utc_z
 
 
 def _chunks(values, size):
