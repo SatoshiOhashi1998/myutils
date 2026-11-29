@@ -17,36 +17,53 @@ class YouTubeDB:
         return conn
 
     def _init_db(self):
-        conn = self._connect()
-        cursor = conn.cursor()
+        with self._connect() as conn:
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS channels (
+                channel_id TEXT PRIMARY KEY,
+                channel_title TEXT NOT NULL,
+                thumbnail_default TEXT,
+                thumbnail_medium TEXT,
+                thumbnail_high TEXT,
+                tags TEXT
+            );
+            """)
 
-        cursor.execute("""
-        CREATE TABLE IF NOT EXISTS channels (
-            channel_id TEXT PRIMARY KEY,
-            channel_title TEXT NOT NULL,
-            tags TEXT
-        );
-        """)
+            # Existing databases are upgraded in place; no cached data is dropped.
+            columns = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(channels)").fetchall()
+            }
+            for column in (
+                "thumbnail_default",
+                "thumbnail_medium",
+                "thumbnail_high",
+            ):
+                if column not in columns:
+                    conn.execute(
+                        f"ALTER TABLE channels ADD COLUMN {column} TEXT"
+                    )
 
-        cursor.execute("""
-        CREATE TABLE IF NOT EXISTS videos (
-            video_id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            channel_id TEXT NOT NULL,
-            published_at TEXT,
-            duration INTEGER,
-            thumbnail_default TEXT,
-            thumbnail_medium TEXT,
-            thumbnail_high TEXT,
-            FOREIGN KEY (channel_id) REFERENCES channels(channel_id)
-        );
-        """)
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS videos (
+                video_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                published_at TEXT,
+                duration INTEGER,
+                thumbnail_default TEXT,
+                thumbnail_medium TEXT,
+                thumbnail_high TEXT,
+                FOREIGN KEY (channel_id) REFERENCES channels(channel_id)
+            );
+            """)
 
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_videos_channel_id ON videos(channel_id);")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_videos_published_at ON videos(published_at DESC);")
-
-        conn.commit()
-        conn.close()
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_videos_channel_id ON videos(channel_id);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_videos_published_at ON videos(published_at DESC);"
+            )
 
     def insert_channel(self, channel_id, channel_title):
         with self._connect() as conn:
@@ -56,6 +73,37 @@ class YouTubeDB:
                 VALUES (?, ?)
                 """,
                 (channel_id, channel_title),
+            )
+
+    def upsert_channel(self, channel):
+        """Insert or refresh channel metadata without erasing existing optional values."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO channels (
+                    channel_id, channel_title,
+                    thumbnail_default, thumbnail_medium, thumbnail_high
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    channel_title = excluded.channel_title,
+                    thumbnail_default = COALESCE(
+                        excluded.thumbnail_default, channels.thumbnail_default
+                    ),
+                    thumbnail_medium = COALESCE(
+                        excluded.thumbnail_medium, channels.thumbnail_medium
+                    ),
+                    thumbnail_high = COALESCE(
+                        excluded.thumbnail_high, channels.thumbnail_high
+                    )
+                """,
+                (
+                    channel["channel_id"],
+                    channel.get("channel_title", ""),
+                    channel.get("thumbnail_default"),
+                    channel.get("thumbnail_medium"),
+                    channel.get("thumbnail_high"),
+                ),
             )
 
     def insert_video(self, video):
@@ -80,9 +128,7 @@ class YouTubeDB:
             )
 
     def get_video_by_id(self, video_id):
-        """
-        指定された video_id の動画情報を取得します。
-        """
+        """指定された video_id の動画情報を取得します。"""
         with self._connect() as conn:
             return conn.execute(
                 "SELECT * FROM videos WHERE video_id = ?",
@@ -105,12 +151,11 @@ class YouTubeDB:
             FROM channels
             WHERE channel_title LIKE ?
         """
-        param = f"%{keyword}%"
-
         with self._connect() as conn:
-            return conn.execute(query, (param,)).fetchall()
+            return conn.execute(query, (f"%{keyword}%",)).fetchall()
 
     def get_channel_by_id(self, channel_id):
+        """後方互換性のため、従来どおり(channel_id, channel_title)を返す。"""
         with self._connect() as conn:
             return conn.execute(
                 """
@@ -121,13 +166,31 @@ class YouTubeDB:
                 (channel_id,),
             ).fetchone()
 
-    def get_videos_by_channel_and_date(self, channel_id, start_date, end_date):
-        """
-        指定チャンネル・指定期間の動画を取得する。
+    def get_channel_details_by_id(self, channel_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT channel_id, channel_title,
+                       thumbnail_default, thumbnail_medium, thumbnail_high
+                FROM channels
+                WHERE channel_id = ?
+                """,
+                (channel_id,),
+            ).fetchone()
 
-        start_date は含む。
-        end_date は含まない。
-        """
+        if row is None:
+            return None
+
+        return {
+            "channel_id": row[0],
+            "channel_title": row[1],
+            "thumbnail_default": row[2],
+            "thumbnail_medium": row[3],
+            "thumbnail_high": row[4],
+        }
+
+    def get_videos_by_channel_and_date(self, channel_id, start_date, end_date):
+        """指定チャンネル・指定期間の動画を取得する。end_date は含まない。"""
         with self._connect() as conn:
             return conn.execute(
                 """
@@ -146,24 +209,15 @@ class YouTubeDB:
             conn.execute(
                 """
                 INSERT INTO videos (
-                    video_id,
-                    title,
-                    channel_id,
-                    published_at,
-                    duration,
-                    thumbnail_default,
-                    thumbnail_medium,
-                    thumbnail_high
+                    video_id, title, channel_id, published_at, duration,
+                    thumbnail_default, thumbnail_medium, thumbnail_high
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     title = excluded.title,
                     channel_id = excluded.channel_id,
                     published_at = excluded.published_at,
-                    duration = COALESCE(
-                        excluded.duration,
-                        videos.duration
-                    ),
+                    duration = COALESCE(excluded.duration, videos.duration),
                     thumbnail_default = excluded.thumbnail_default,
                     thumbnail_medium = excluded.thumbnail_medium,
                     thumbnail_high = excluded.thumbnail_high
@@ -181,17 +235,8 @@ class YouTubeDB:
             )
 
     def update_channel_tags(self, channel_id, tags):
-        """
-        指定チャンネルのタグを更新する。
-
-        tags:
-            list[str]
-        """
-        tags_json = json.dumps(
-            tags,
-            ensure_ascii=False,
-        )
-
+        """指定チャンネルのタグを更新する。"""
+        tags_json = json.dumps(tags, ensure_ascii=False)
         with self._connect() as conn:
             conn.execute(
                 """
@@ -202,22 +247,11 @@ class YouTubeDB:
                 (tags_json, channel_id),
             )
 
-
     def get_channel_tags(self, channel_id):
-        """
-        指定チャンネルのタグを取得する。
-
-        Returns:
-            list[str]:
-                タグが未設定の場合は空のリスト。
-        """
+        """タグが未設定の場合は空のリストを返す。"""
         with self._connect() as conn:
             row = conn.execute(
-                """
-                SELECT tags
-                FROM channels
-                WHERE channel_id = ?
-                """,
+                "SELECT tags FROM channels WHERE channel_id = ?",
                 (channel_id,),
             ).fetchone()
 
