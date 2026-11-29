@@ -221,6 +221,55 @@ def test_get_channel_with_cache_returns_none_when_not_found(tmp_path):
     assert result is None
 
 
+def test_get_channel_details_with_cache_fetches_and_caches_thumbnails(tmp_path):
+    api = create_api(tmp_path)
+    api.client.call.return_value = {
+        "items": [{
+            "id": "channel1",
+            "snippet": {
+                "title": "APIチャンネル",
+                "thumbnails": {
+                    "default": {"url": "default.jpg"},
+                    "medium": {"url": "medium.jpg"},
+                    "high": {"url": "high.jpg"},
+                },
+            },
+        }]
+    }
+
+    result = api.get_channel_details_with_cache("channel1")
+
+    assert result == {
+        "channel_id": "channel1",
+        "channel_title": "APIチャンネル",
+        "thumbnail_default": "default.jpg",
+        "thumbnail_medium": "medium.jpg",
+        "thumbnail_high": "high.jpg",
+    }
+    api.client.call.assert_called_once_with(
+        "channels",
+        "list",
+        part="snippet",
+        id="channel1",
+    )
+
+
+def test_get_channel_details_with_cache_uses_cached_thumbnail(tmp_path):
+    api = create_api(tmp_path)
+    api.db.upsert_channel({
+        "channel_id": "channel1",
+        "channel_title": "Cached Channel",
+        "thumbnail_default": "default.jpg",
+        "thumbnail_medium": "medium.jpg",
+        "thumbnail_high": "high.jpg",
+    })
+
+    result = api.get_channel_details_with_cache("channel1")
+
+    assert result["thumbnail_high"] == "high.jpg"
+    api.client.call.assert_not_called()
+
+
 # ----------------------------------------------------------------------
 # fetch_and_save_videos_from_channel
 # ----------------------------------------------------------------------

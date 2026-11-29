@@ -2,7 +2,7 @@
 # ---------------------------------------------
 # YouTube Data API
 
-from datetime import datetime
+from datetime import date, datetime, time, timezone
 
 from .converters import (
     channel_from_api_item,
@@ -10,28 +10,60 @@ from .converters import (
     video_from_api_item,
     video_from_search_item,
 )
-    
-# =============================================
-# Utility / Conversion
-# =============================================
 
-def _to_utc_z(value):
+
+def to_utc_z(value, end_date=False):
+    """Convert a date/time value to a UTC RFC 3339 string ending in Z.
+
+    Naive datetime values and naive ISO datetime strings are treated as UTC
+    for backward compatibility. Date-only values represent midnight unless
+    end_date is True, in which case they represent the final second of that
+    day. ISO datetime strings with an explicit offset are converted to UTC.
+    """
+    if value is None:
+        return None
+
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt = value
+    elif isinstance(value, date):
+        dt = datetime.combine(
+            value,
+            time(23, 59, 59) if end_date else time.min,
+        )
+    elif isinstance(value, str):
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError:
+            try:
+                dt = datetime.fromisoformat(
+                    value[:-1] + "+00:00" if value.endswith("Z") else value
+                )
+            except ValueError:
+                return value if value.endswith("Z") else value + "Z"
+        else:
+            dt = datetime.combine(
+                parsed_date,
+                time(23, 59, 59) if end_date else time.min,
+            )
+    else:
+        return value
 
-    if isinstance(value, str) and not value.endswith("Z"):
-        return value + "Z"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
 
-    return value
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Backward-compatible private alias used internally by this module.
+_to_utc_z = to_utc_z
+
 
 def _chunks(values, size):
     for i in range(0, len(values), size):
         yield values[i:i + size]
 
-
-# =============================================
-# YouTube API
-# =============================================
 
 class YouTubeAPI:
     def __init__(self, client, db):
@@ -59,19 +91,25 @@ class YouTubeAPI:
         if not items:
             return None
 
-        item = items[0]
-        video = video_from_api_item(item)
-
+        video = video_from_api_item(items[0])
         self.get_channel_with_cache(video["channel_id"])
         self.db.insert_video(video)
 
         return video
 
-    def get_channel_with_cache(self, channel_id):
-        result = self.db.get_channel_by_id(channel_id)
-
-        if result:
-            return result
+    def get_channel_details_with_cache(self, channel_id, force_refresh=False):
+        """チャンネル情報とアイコンURLをキャッシュ付きで取得する。"""
+        if not force_refresh:
+            result = self.db.get_channel_details_by_id(channel_id)
+            if result and any(
+                result.get(key)
+                for key in (
+                    "thumbnail_default",
+                    "thumbnail_medium",
+                    "thumbnail_high",
+                )
+            ):
+                return result
 
         response = self.client.call(
             "channels",
@@ -79,21 +117,27 @@ class YouTubeAPI:
             part="snippet",
             id=channel_id,
         )
-
         items = response.get("items", [])
         if not items:
             return None
 
         channel = channel_from_api_item(items[0])
+        self.db.upsert_channel(channel)
+        return self.db.get_channel_details_by_id(channel_id)
 
-        self.db.insert_channel(
-            channel["channel_id"],
-            channel["channel_title"],
-        )
+    def get_channel_with_cache(self, channel_id):
+        """従来互換のチャンネル情報取得。戻り値は(channel_id, channel_title)。"""
+        result = self.db.get_channel_by_id(channel_id)
+        if result:
+            return result
+
+        details = self.get_channel_details_with_cache(channel_id)
+        if not details:
+            return None
 
         return (
-            channel["channel_id"],
-            channel["channel_title"],
+            details["channel_id"],
+            details["channel_title"],
         )
 
     # -----------------------------------------
@@ -131,10 +175,8 @@ class YouTubeAPI:
             )
 
             video_ids = []
-
             for item in response.get("items", []):
                 video = video_from_search_item(item, channel_id)
-
                 self.db.insert_video(video)
                 video_ids.append(video["video_id"])
 
@@ -142,16 +184,10 @@ class YouTubeAPI:
                 self.fetch_and_update_video_details(video_ids)
 
             next_page_token = response.get("nextPageToken")
-
             if not next_page_token:
                 break
 
-    def get_channel_videos_with_cache(
-        self,
-        channel_id,
-        start_date,
-        end_date,
-    ):
+    def get_channel_videos_with_cache(self, channel_id, start_date, end_date):
         start = _to_utc_z(start_date)
         end = _to_utc_z(end_date)
 
@@ -160,7 +196,6 @@ class YouTubeAPI:
             start,
             end,
         )
-
         if results:
             return results
 
@@ -182,7 +217,6 @@ class YouTubeAPI:
 
     def fetch_and_update_video_details(self, video_ids):
         for batch_ids in _chunks(video_ids, 50):
-
             response = self.client.call(
                 "videos",
                 "list",
@@ -191,14 +225,10 @@ class YouTubeAPI:
             )
 
             for item in response.get("items", []):
-                vid = item["id"]
-                duration_iso = item["contentDetails"]["duration"]
-                duration_sec = parse_duration(duration_iso)
-
-                self.db.update_video_duration(
-                    vid,
-                    duration_sec,
+                duration_sec = parse_duration(
+                    item["contentDetails"]["duration"]
                 )
+                self.db.update_video_duration(item["id"], duration_sec)
 
     # -----------------------------------------
     # Search
@@ -224,61 +254,39 @@ class YouTubeAPI:
 
         if query is not None:
             params["q"] = query
-
         if channel_id is not None:
             params["channelId"] = channel_id
-
         if published_after is not None:
             params["publishedAfter"] = _to_utc_z(published_after)
-
         if published_before is not None:
             params["publishedBefore"] = _to_utc_z(published_before)
-
         if event_type is not None:
             params["eventType"] = event_type
-
         if page_token is not None:
             params["pageToken"] = page_token
 
-        return self.client.call(
-            "search",
-            "list",
-            **params,
-        )
+        return self.client.call("search", "list", **params)
 
     # -----------------------------------------
     # Video Details
     # -----------------------------------------
 
-    def get_video_details(
-        self,
-        video_id,
-        part="snippet,contentDetails",
-    ):
+    def get_video_details(self, video_id, part="snippet,contentDetails"):
         response = self.client.call(
             "videos",
             "list",
             part=part,
             id=video_id,
         )
-
         items = response.get("items", [])
-
-        if not items:
-            return None
-
-        return items[0]
+        return items[0] if items else None
 
     def get_video_details_with_cache(
         self,
         video_id,
         part="snippet,contentDetails",
     ):
-        item = self.get_video_details(
-            video_id,
-            part=part,
-        )
-
+        item = self.get_video_details(video_id, part=part)
         if item is None:
             return None
 
@@ -286,16 +294,12 @@ class YouTubeAPI:
         channel_id = snippet.get("channelId")
         channel_title = snippet.get("channelTitle")
 
-        if not channel_id or not channel_title:
-            return item
-
-        self.db.insert_channel(
-            channel_id,
-            channel_title,
-        )
-
-        video = video_from_api_item(item)
-        self.db.upsert_video(video)
+        if channel_id and channel_title:
+            # Keep the existing lightweight video-detail flow independent
+            # from the optional channel-icon metadata request.
+            self.db.insert_channel(channel_id, channel_title)
+            video = video_from_api_item(item)
+            self.db.upsert_video(video)
 
         return item
 
@@ -303,26 +307,16 @@ class YouTubeAPI:
     # Playlist
     # -----------------------------------------
 
-    def get_playlist_items(
-        self,
-        playlist_id,
-        max_results=50,
-        page_token=None,
-    ):
+    def get_playlist_items(self, playlist_id, max_results=50, page_token=None):
         params = {
             "part": "snippet",
             "playlistId": playlist_id,
             "maxResults": max_results,
         }
-
         if page_token is not None:
             params["pageToken"] = page_token
 
-        return self.client.call(
-            "playlistItems",
-            "list",
-            **params,
-        )
+        return self.client.call("playlistItems", "list", **params)
 
     # -----------------------------------------
     # Live Streaming
@@ -332,7 +326,6 @@ class YouTubeAPI:
         live_video_ids = set()
 
         for batch_ids in _chunks(video_ids, 50):
-
             if not batch_ids:
                 continue
 
@@ -342,7 +335,6 @@ class YouTubeAPI:
                 part="liveStreamingDetails",
                 id=",".join(batch_ids),
             )
-
             for item in response.get("items", []):
                 if "liveStreamingDetails" in item:
                     live_video_ids.add(item["id"])

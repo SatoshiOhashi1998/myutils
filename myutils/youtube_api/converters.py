@@ -55,8 +55,12 @@ def video_from_search_item(item, channel_id):
 
 def channel_from_api_item(item):
     snippet = item.get("snippet", {})
+    thumbnails = snippet.get("thumbnails", {})
 
     return {
         "channel_id": item.get("id"),
         "channel_title": snippet.get("title", ""),
+        "thumbnail_default": thumbnails.get("default", {}).get("url"),
+        "thumbnail_medium": thumbnails.get("medium", {}).get("url"),
+        "thumbnail_high": thumbnails.get("high", {}).get("url"),
     }
