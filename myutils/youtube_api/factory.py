@@ -18,6 +18,7 @@ def create_youtube_api() -> YouTubeAPI:
         "youtube",
         "v3",
         developerKey=API_KEY,
+        cache_discovery=False
     )
 
     return YouTubeAPI(
