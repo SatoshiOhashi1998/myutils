@@ -112,6 +112,59 @@ def test_db_enables_foreign_keys(tmp_path):
     assert foreign_keys == 1
 
 
+def test_db_initialization_adds_thumbnail_columns_to_existing_channels_table(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE channels (
+                channel_id TEXT PRIMARY KEY,
+                channel_title TEXT NOT NULL,
+                tags TEXT
+            )
+        """)
+        conn.execute(
+            "INSERT INTO channels (channel_id, channel_title) VALUES (?, ?)",
+            ("legacy-channel", "Legacy Channel"),
+        )
+
+    db = YouTubeDB(db_path)
+    channel = db.get_channel_details_by_id("legacy-channel")
+
+    assert channel == {
+        "channel_id": "legacy-channel",
+        "channel_title": "Legacy Channel",
+        "thumbnail_default": None,
+        "thumbnail_medium": None,
+        "thumbnail_high": None,
+    }
+
+
+def test_upsert_channel_saves_and_updates_thumbnail_metadata(tmp_path):
+    db = create_db(tmp_path)
+    db.upsert_channel({
+        "channel_id": "channel1",
+        "channel_title": "Channel",
+        "thumbnail_default": "default.jpg",
+        "thumbnail_medium": "medium.jpg",
+        "thumbnail_high": "high.jpg",
+    })
+    db.upsert_channel({
+        "channel_id": "channel1",
+        "channel_title": "Updated Channel",
+        "thumbnail_default": None,
+        "thumbnail_medium": "new-medium.jpg",
+        "thumbnail_high": None,
+    })
+
+    assert db.get_channel_details_by_id("channel1") == {
+        "channel_id": "channel1",
+        "channel_title": "Updated Channel",
+        "thumbnail_default": "default.jpg",
+        "thumbnail_medium": "new-medium.jpg",
+        "thumbnail_high": "high.jpg",
+    }
+
+
 # ============================================================
 # insert_video / get_video_by_id
 # ============================================================
