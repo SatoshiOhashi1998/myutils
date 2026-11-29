@@ -257,9 +257,9 @@ class YouTubeAPI:
         channel_title = snippet.get("channelTitle")
 
         if channel_id and channel_title:
-            # The video's snippet has no channel icon, so use channels.list
-            # to populate the canonical channel metadata cache.
-            self.get_channel_details_with_cache(channel_id)
+            # Keep the existing lightweight video-detail flow independent
+            # from the optional channel-icon metadata request.
+            self.db.insert_channel(channel_id, channel_title)
             video = video_from_api_item(item)
             self.db.upsert_video(video)
 
