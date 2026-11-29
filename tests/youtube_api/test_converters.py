@@ -180,6 +180,11 @@ def test_channel_from_api_item_converts_item():
             "id": "channel1",
             "snippet": {
                 "title": "テストチャンネル",
+                "thumbnails": {
+                    "default": {"url": "default.jpg"},
+                    "medium": {"url": "medium.jpg"},
+                    "high": {"url": "high.jpg"},
+                },
             },
         }
     )
@@ -187,6 +192,9 @@ def test_channel_from_api_item_converts_item():
     assert result == {
         "channel_id": "channel1",
         "channel_title": "テストチャンネル",
+        "thumbnail_default": "default.jpg",
+        "thumbnail_medium": "medium.jpg",
+        "thumbnail_high": "high.jpg",
     }
 
 
@@ -196,4 +204,7 @@ def test_channel_from_api_item_handles_missing_fields():
     assert result == {
         "channel_id": None,
         "channel_title": "",
+        "thumbnail_default": None,
+        "thumbnail_medium": None,
+        "thumbnail_high": None,
     }
