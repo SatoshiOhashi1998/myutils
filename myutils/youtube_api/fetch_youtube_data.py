@@ -89,13 +89,17 @@ class YouTubeAPI:
 
     def get_channel_with_cache(self, channel_id):
         """従来互換のチャンネル情報取得。戻り値は(channel_id, channel_title)。"""
-        result = self.get_channel_details_with_cache(channel_id)
-        if not result:
+        result = self.db.get_channel_by_id(channel_id)
+        if result:
+            return result
+
+        details = self.get_channel_details_with_cache(channel_id)
+        if not details:
             return None
 
         return (
-            result["channel_id"],
-            result["channel_title"],
+            details["channel_id"],
+            details["channel_title"],
         )
 
     # -----------------------------------------
