@@ -250,6 +250,11 @@ class YouTubeDB:
         with self._connect() as conn:
             return conn.execute(query, params).fetchone()[0]
 
+    def count_channels(self):
+        """チャンネルキャッシュの件数を返す。"""
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+
     def list_channels(self):
         """動画キャッシュ検索用のチャンネル一覧を返す。"""
         with self._connect() as conn:
