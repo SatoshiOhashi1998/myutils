@@ -78,6 +78,7 @@ def test_get_video_with_cache_fetches_from_api(tmp_path):
                 "snippet": {
                     "title": "テスト動画",
                     "channelId": "channel1",
+                    "channelTitle": "テストチャンネル",
                     "publishedAt": "2025-07-01T00:00:00Z",
                     "thumbnails": {
                         "default": {"url": "default.jpg"},
@@ -91,10 +92,6 @@ def test_get_video_with_cache_fetches_from_api(tmp_path):
             }
         ]
     }
-    api.get_channel_with_cache = MagicMock(
-        return_value=("channel1", "テストチャンネル")
-    )
-
     result = api.get_video_with_cache("video1")
 
     assert result == {
@@ -115,8 +112,6 @@ def test_get_video_with_cache_fetches_from_api(tmp_path):
         part="snippet,contentDetails",
         id="video1",
     )
-    api.get_channel_with_cache.assert_called_once_with("channel1")
-
     cached = api.db.get_video_by_id("video1")
     assert cached is not None
     assert cached[1] == "テスト動画"
