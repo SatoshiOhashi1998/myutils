@@ -76,33 +76,10 @@ class YouTubeAPI:
 
     def get_video_with_cache(self, video_id, force_refresh=False):
         """動画情報をDB優先で取得する。必要に応じてAPIから強制更新する。"""
-        if not force_refresh:
-            cached = self.db.get_video_details_by_id(video_id)
-            if cached:
-                return cached
-
-        response = self.client.call(
-            "videos",
-            "list",
-            part="snippet,contentDetails",
-            id=video_id,
+        return self.get_video_details_with_cache(
+            video_id,
+            force_refresh=force_refresh,
         )
-
-        items = response.get("items", [])
-        if not items:
-            return None
-
-        item = items[0]
-        video = video_from_api_item(item)
-        snippet = item.get("snippet", {})
-        channel_id = snippet.get("channelId")
-        channel_title = snippet.get("channelTitle")
-
-        if channel_id and channel_title:
-            self.db.insert_channel(channel_id, channel_title)
-            self.db.upsert_video(video)
-
-        return self.db.get_video_details_by_id(video_id)
 
     def get_channel_details_with_cache(self, channel_id, force_refresh=False):
         """チャンネル情報とアイコンURLをキャッシュ付きで取得する。"""
@@ -315,7 +292,10 @@ class YouTubeAPI:
         if channel_id and channel_title:
             # Keep the existing lightweight video-detail flow independent
             # from the optional channel-icon metadata request.
-            self.db.insert_channel(channel_id, channel_title)
+            self.db.upsert_channel({
+                "channel_id": channel_id,
+                "channel_title": channel_title,
+            })
             self.db.upsert_video(video)
             return self.db.get_video_details_by_id(video_id)
 
