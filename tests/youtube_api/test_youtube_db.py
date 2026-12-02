@@ -694,3 +694,60 @@ def test_update_channel_tags_stores_json(tmp_path):
         ).fetchone()
 
     assert json.loads(row[0]) == tags
+
+
+# ============================================================
+# Video cache listing
+# ============================================================
+
+
+def test_list_video_details_returns_joined_rows_newest_first(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel One")
+    create_channel(db, "channel2", "Channel Two")
+    create_video(db, "video1", "Older Video", "channel1", "2026-01-01T00:00:00Z")
+    create_video(db, "video2", "Newer Video", "channel2", "2026-01-02T00:00:00Z")
+
+    result = db.list_video_details(limit=10, offset=0)
+
+    assert [item["video_id"] for item in result] == ["video2", "video1"]
+    assert result[0]["channel_title"] == "Channel Two"
+
+
+def test_list_video_details_filters_by_video_title_channel_and_id(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Favorite Channel")
+    create_channel(db, "channel2", "Other Channel")
+    create_video(db, "abc123", "A video", "channel1")
+    create_video(db, "xyz789", "Another video", "channel2")
+
+    assert [v["video_id"] for v in db.list_video_details(keyword="Favorite")] == ["abc123"]
+    assert [v["video_id"] for v in db.list_video_details(keyword="xyz")] == ["xyz789"]
+
+
+def test_list_video_details_applies_limit_and_offset(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    for index in range(5):
+        create_video(
+            db,
+            video_id=f"video{index}",
+            published_at=f"2026-01-0{index + 1}T00:00:00Z",
+        )
+
+    result = db.list_video_details(limit=2, offset=1)
+
+    assert [item["video_id"] for item in result] == ["video3", "video2"]
+
+
+def test_count_videos_and_channels_support_search(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Favorite Channel")
+    create_channel(db, "channel2", "Other Channel")
+    create_video(db, "video1", "First", "channel1")
+    create_video(db, "video2", "Second", "channel1")
+    create_video(db, "video3", "Third", "channel2")
+
+    assert db.count_videos() == 3
+    assert db.count_videos(keyword="Favorite") == 2
+    assert db.count_channels() == 2
