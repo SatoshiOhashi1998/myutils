@@ -58,11 +58,12 @@ def test_get_video_with_cache_returns_cached_video(tmp_path):
     result = api.get_video_with_cache("video1")
 
     assert result is not None
-    assert result[0] == "video1"
-    assert result[1] == "キャッシュ動画"
-    assert result[2] == "channel1"
-    assert result[3] == "2025-07-01T00:00:00Z"
-    assert result[4] == 300
+    assert result["video_id"] == "video1"
+    assert result["title"] == "キャッシュ動画"
+    assert result["channel_id"] == "channel1"
+    assert result["channel_title"] == "テストチャンネル"
+    assert result["published_at"] == "2025-07-01T00:00:00Z"
+    assert result["duration"] == 300
     api.client.call.assert_not_called()
 
 
@@ -105,6 +106,7 @@ def test_get_video_with_cache_fetches_from_api(tmp_path):
         "thumbnail_default": "default.jpg",
         "thumbnail_medium": "medium.jpg",
         "thumbnail_high": "high.jpg",
+        "channel_title": "テストチャンネル",
     }
 
     api.client.call.assert_called_once_with(
@@ -856,7 +858,9 @@ def test_get_video_details_with_cache_saves_channel_and_video(tmp_path):
 
     result = api.get_video_details_with_cache("video1")
 
-    assert result is item
+    assert result["video_id"] == "video1"
+    assert result["title"] == "テスト動画"
+    assert result["channel_title"] == "テストチャンネル"
     assert api.db.get_channel_by_id("channel1") == (
         "channel1",
         "テストチャンネル",
@@ -892,7 +896,8 @@ def test_get_video_details_with_cache_uses_custom_part(tmp_path):
         part="snippet",
     )
 
-    assert result is item
+    assert result["video_id"] == "video1"
+    assert result["channel_title"] == "テストチャンネル"
     api.get_video_details.assert_called_once_with(
         "video1",
         part="snippet",
@@ -915,7 +920,9 @@ def test_get_video_details_with_cache_does_not_save_when_channel_id_missing(
 
     result = api.get_video_details_with_cache("video1")
 
-    assert result is item
+    assert result["video_id"] == "video1"
+    assert result["channel_id"] is None
+    assert result["channel_title"] == "テストチャンネル"
     api.db.insert_channel.assert_not_called()
     api.db.upsert_video.assert_not_called()
 
@@ -936,7 +943,9 @@ def test_get_video_details_with_cache_does_not_save_when_channel_title_missing(
 
     result = api.get_video_details_with_cache("video1")
 
-    assert result is item
+    assert result["video_id"] == "video1"
+    assert result["channel_id"] == "channel1"
+    assert result["channel_title"] is None
     api.db.insert_channel.assert_not_called()
     api.db.upsert_video.assert_not_called()
 
@@ -959,7 +968,7 @@ def test_get_video_details_with_cache_preserves_existing_duration(tmp_path):
     }
     api.get_video_details = MagicMock(return_value=item)
 
-    api.get_video_details_with_cache("video1")
+    api.get_video_details_with_cache("video1", force_refresh=True)
 
     result = api.db.get_video_by_id("video1")
     assert result[1] == "更新タイトル"
@@ -1013,3 +1022,44 @@ def test_chunks_keeps_exact_50_items_in_one_chunk():
     result = list(_chunks(values, 50))
 
     assert result == [values]
+
+
+def test_get_video_details_with_cache_uses_cached_video_without_api(tmp_path):
+    api = create_api(tmp_path)
+    insert_channel(api.db, title="Cached Channel")
+    insert_video(api.db, title="Cached Video", duration=180)
+
+    result = api.get_video_details_with_cache("video1")
+
+    assert result["video_id"] == "video1"
+    assert result["title"] == "Cached Video"
+    assert result["channel_title"] == "Cached Channel"
+    api.client.call.assert_not_called()
+
+
+def test_get_video_details_with_cache_force_refresh_updates_cache(tmp_path):
+    api = create_api(tmp_path)
+    insert_channel(api.db)
+    insert_video(api.db, title="Old Title", duration=180)
+    item = {
+        "id": "video1",
+        "snippet": {
+            "title": "New Title",
+            "channelId": "channel1",
+            "channelTitle": "Updated Channel",
+            "publishedAt": "2025-07-02T00:00:00Z",
+            "thumbnails": {},
+        },
+        "contentDetails": {"duration": "PT10M"},
+    }
+    api.get_video_details = MagicMock(return_value=item)
+
+    result = api.get_video_details_with_cache("video1", force_refresh=True)
+
+    assert result["title"] == "New Title"
+    assert result["channel_title"] == "テストチャンネル"
+    assert result["duration"] == 600
+    api.get_video_details.assert_called_once_with(
+        "video1",
+        part="snippet,contentDetails",
+    )
