@@ -198,6 +198,37 @@ def test_get_video_by_id_returns_none_when_not_found(tmp_path):
     assert result is None
 
 
+def test_get_video_details_by_id_returns_dictionary_with_channel_title(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, channel_title="Channel Name")
+    create_video(
+        db,
+        title="Video Title",
+        duration=240,
+        thumbnail_high="high.jpg",
+    )
+
+    result = db.get_video_details_by_id("video1")
+
+    assert result == {
+        "video_id": "video1",
+        "title": "Video Title",
+        "channel_id": "channel1",
+        "channel_title": "Channel Name",
+        "published_at": "2026-01-01T00:00:00Z",
+        "duration": 240,
+        "thumbnail_default": None,
+        "thumbnail_medium": None,
+        "thumbnail_high": "high.jpg",
+    }
+
+
+def test_get_video_details_by_id_returns_none_when_not_found(tmp_path):
+    db = create_db(tmp_path)
+
+    assert db.get_video_details_by_id("unknown") is None
+
+
 def test_insert_video_does_not_duplicate(tmp_path):
     db = create_db(tmp_path)
     create_channel(db)
