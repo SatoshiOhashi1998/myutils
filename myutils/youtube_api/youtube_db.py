@@ -135,6 +135,83 @@ class YouTubeDB:
                 (video_id,),
             ).fetchone()
 
+    def list_video_details(self, limit=30, offset=0, keyword=None):
+        """動画キャッシュをチャンネル名と結合して新しい順に取得する。"""
+        query = """
+            SELECT
+                videos.video_id,
+                videos.title,
+                videos.channel_id,
+                channels.channel_title,
+                videos.published_at,
+                videos.duration,
+                videos.thumbnail_default,
+                videos.thumbnail_medium,
+                videos.thumbnail_high
+            FROM videos
+            LEFT JOIN channels
+                ON channels.channel_id = videos.channel_id
+        """
+        params = []
+        if keyword:
+            query += """
+                WHERE videos.video_id LIKE ?
+                   OR videos.title LIKE ?
+                   OR channels.channel_title LIKE ?
+            """
+            pattern = f"%{keyword}%"
+            params.extend([pattern, pattern, pattern])
+
+        query += """
+            ORDER BY videos.published_at DESC, videos.video_id ASC
+            LIMIT ? OFFSET ?
+        """
+        params.extend([limit, offset])
+
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+
+        keys = (
+            "video_id",
+            "title",
+            "channel_id",
+            "channel_title",
+            "published_at",
+            "duration",
+            "thumbnail_default",
+            "thumbnail_medium",
+            "thumbnail_high",
+        )
+        return [dict(zip(keys, row)) for row in rows]
+
+    def count_videos(self, keyword=None):
+        """検索条件に一致する動画キャッシュ件数を返す。"""
+        query = """
+            SELECT COUNT(*)
+            FROM videos
+            LEFT JOIN channels
+                ON channels.channel_id = videos.channel_id
+        """
+        params = []
+        if keyword:
+            query += """
+                WHERE videos.video_id LIKE ?
+                   OR videos.title LIKE ?
+                   OR channels.channel_title LIKE ?
+            """
+            pattern = f"%{keyword}%"
+            params.extend([pattern, pattern, pattern])
+
+        with self._connect() as conn:
+            return conn.execute(query, params).fetchone()[0]
+
+    def count_channels(self):
+        """チャンネルキャッシュ件数を返す。"""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM channels"
+            ).fetchone()[0]
+
     def get_video_details_by_id(self, video_id):
         """動画情報とチャンネル名を辞書形式で取得する。"""
         with self._connect() as conn:
