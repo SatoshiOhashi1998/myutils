@@ -74,28 +74,12 @@ class YouTubeAPI:
     # Cache
     # -----------------------------------------
 
-    def get_video_with_cache(self, video_id):
-        result = self.db.get_video_by_id(video_id)
-
-        if result:
-            return result
-
-        response = self.client.call(
-            "videos",
-            "list",
-            part="snippet,contentDetails",
-            id=video_id,
+    def get_video_with_cache(self, video_id, force_refresh=False):
+        """動画情報をDB優先で取得する。必要に応じてAPIから強制更新する。"""
+        return self.get_video_details_with_cache(
+            video_id,
+            force_refresh=force_refresh,
         )
-
-        items = response.get("items", [])
-        if not items:
-            return None
-
-        video = video_from_api_item(items[0])
-        self.get_channel_with_cache(video["channel_id"])
-        self.db.insert_video(video)
-
-        return video
 
     def get_channel_details_with_cache(self, channel_id, force_refresh=False):
         """チャンネル情報とアイコンURLをキャッシュ付きで取得する。"""
@@ -285,7 +269,17 @@ class YouTubeAPI:
         self,
         video_id,
         part="snippet,contentDetails",
+        force_refresh=False,
     ):
+        """動画詳細をDB優先で取得し、force_refresh時はAPIから更新する。
+
+        戻り値はDB/APIのどちらから取得した場合も同じ辞書形式。
+        """
+        if not force_refresh:
+            cached = self.db.get_video_details_by_id(video_id)
+            if cached:
+                return cached
+
         item = self.get_video_details(video_id, part=part)
         if item is None:
             return None
@@ -293,15 +287,24 @@ class YouTubeAPI:
         snippet = item.get("snippet", {})
         channel_id = snippet.get("channelId")
         channel_title = snippet.get("channelTitle")
+        video = video_from_api_item(item)
 
         if channel_id and channel_title:
             # Keep the existing lightweight video-detail flow independent
             # from the optional channel-icon metadata request.
-            self.db.insert_channel(channel_id, channel_title)
-            video = video_from_api_item(item)
+            self.db.upsert_channel({
+                "channel_id": channel_id,
+                "channel_title": channel_title,
+            })
             self.db.upsert_video(video)
+            return self.db.get_video_details_by_id(video_id)
 
-        return item
+        # Return the normalized API data even when it cannot be cached because
+        # the response lacks the channel fields required by the DB schema.
+        return {
+            **video,
+            "channel_title": channel_title,
+        }
 
     # -----------------------------------------
     # Playlist

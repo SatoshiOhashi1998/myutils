@@ -135,6 +135,44 @@ class YouTubeDB:
                 (video_id,),
             ).fetchone()
 
+    def get_video_details_by_id(self, video_id):
+        """動画情報とチャンネル名を辞書形式で取得する。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    videos.video_id,
+                    videos.title,
+                    videos.channel_id,
+                    channels.channel_title,
+                    videos.published_at,
+                    videos.duration,
+                    videos.thumbnail_default,
+                    videos.thumbnail_medium,
+                    videos.thumbnail_high
+                FROM videos
+                LEFT JOIN channels
+                    ON channels.channel_id = videos.channel_id
+                WHERE videos.video_id = ?
+                """,
+                (video_id,),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "video_id": row[0],
+            "title": row[1],
+            "channel_id": row[2],
+            "channel_title": row[3],
+            "published_at": row[4],
+            "duration": row[5],
+            "thumbnail_default": row[6],
+            "thumbnail_medium": row[7],
+            "thumbnail_high": row[8],
+        }
+
     def update_video_duration(self, video_id, duration):
         with self._connect() as conn:
             conn.execute(
