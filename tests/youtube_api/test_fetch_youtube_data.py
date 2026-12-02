@@ -1052,7 +1052,7 @@ def test_get_video_details_with_cache_force_refresh_updates_cache(tmp_path):
     result = api.get_video_details_with_cache("video1", force_refresh=True)
 
     assert result["title"] == "New Title"
-    assert result["channel_title"] == "テストチャンネル"
+    assert result["channel_title"] == "Updated Channel"
     assert result["duration"] == 600
     api.get_video_details.assert_called_once_with(
         "video1",
