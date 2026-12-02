@@ -214,6 +214,105 @@ class YouTubeAPI:
                 )
                 self.db.update_video_duration(item["id"], duration_sec)
 
+    def refresh_channel_videos_by_date(
+        self,
+        channel_id,
+        start_date,
+        end_date,
+        get_duration=True,
+        max_results=50,
+    ):
+        """指定チャンネルの公開日範囲の動画をAPIから再取得してキャッシュを更新する。
+
+        start_date/end_date は日本時間の日付（YYYY-MM-DD）として扱う。
+        end_date 当日を含めるため、publishedBefore には翌日0時を指定する。
+        """
+        import re
+        from datetime import date, datetime, time, timedelta
+        from zoneinfo import ZoneInfo
+
+        if not isinstance(channel_id, str) or not re.fullmatch(
+            r"UC[A-Za-z0-9_-]{22}", channel_id
+        ):
+            raise ValueError("有効なYouTubeチャンネルIDを指定してください。")
+
+        try:
+            start = date.fromisoformat(str(start_date))
+            end = date.fromisoformat(str(end_date))
+        except (TypeError, ValueError):
+            raise ValueError("日付はYYYY-MM-DD形式で指定してください。") from None
+
+        if start > end:
+            raise ValueError("開始日は終了日以前の日付を指定してください。")
+
+        jst = ZoneInfo("Asia/Tokyo")
+        published_after = datetime.combine(
+            start, time.min, tzinfo=jst
+        ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        published_before = datetime.combine(
+            end + timedelta(days=1), time.min, tzinfo=jst
+        ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        channel = self.get_channel_details_with_cache(
+            channel_id, force_refresh=True
+        )
+        if not channel:
+            raise ValueError(f"チャンネルが見つかりません: {channel_id}")
+
+        fetched_videos = []
+        next_page_token = None
+        page_size = min(max(int(max_results), 1), 50)
+
+        while True:
+            response = self.client.call(
+                "search",
+                "list",
+                part="id,snippet",
+                channelId=channel_id,
+                maxResults=page_size,
+                order="date",
+                publishedAfter=published_after,
+                publishedBefore=published_before,
+                pageToken=next_page_token,
+                type="video",
+            )
+
+            for item in response.get("items", []):
+                video = video_from_search_item(item, channel_id)
+                if not video.get("video_id"):
+                    continue
+                fetched_videos.append(video)
+
+            next_page_token = response.get("nextPageToken")
+            if not next_page_token:
+                break
+
+        inserted_count = 0
+        updated_count = 0
+        video_ids = []
+
+        for video in fetched_videos:
+            existing = self.db.get_video_by_id(video["video_id"])
+            if existing is None:
+                inserted_count += 1
+            else:
+                updated_count += 1
+            self.db.upsert_video(video)
+            video_ids.append(video["video_id"])
+
+        if get_duration and video_ids:
+            self.fetch_and_update_video_details(video_ids)
+
+        return {
+            "channel_id": channel_id,
+            "channel_title": channel.get("channel_title"),
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "fetched_count": len(fetched_videos),
+            "inserted_count": inserted_count,
+            "updated_count": updated_count,
+        }
+
     # -----------------------------------------
     # Search
     # -----------------------------------------
