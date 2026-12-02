@@ -259,6 +259,7 @@ class YouTubeDB:
                 FROM channels
                 LEFT JOIN videos ON videos.channel_id = channels.channel_id
                 GROUP BY channels.channel_id, channels.channel_title
+                HAVING COUNT(videos.video_id) > 0
                 ORDER BY channels.channel_title COLLATE NOCASE ASC
                 """
             ).fetchall()
