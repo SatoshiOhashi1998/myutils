@@ -135,6 +135,144 @@ class YouTubeDB:
                 (video_id,),
             ).fetchone()
 
+    @staticmethod
+    def _build_video_cache_filter(
+        keyword=None,
+        search_field="all",
+        channel_id=None,
+        start_date=None,
+        end_date=None,
+    ):
+        """Build safe WHERE clauses for video cache searches."""
+        clauses = []
+        params = []
+
+        if keyword:
+            pattern = f"%{keyword}%"
+            fields = {
+                "all": (
+                    "videos.video_id",
+                    "videos.title",
+                    "videos.channel_id",
+                    "channels.channel_title",
+                ),
+                "video_id": ("videos.video_id",),
+                "title": ("videos.title",),
+                "channel_title": ("channels.channel_title",),
+                "channel_id": ("videos.channel_id",),
+            }
+            selected_fields = fields.get(search_field, fields["all"])
+            clauses.append("(" + " OR ".join(f"{field} LIKE ?" for field in selected_fields) + ")")
+            params.extend([pattern] * len(selected_fields))
+
+        if channel_id:
+            clauses.append("videos.channel_id = ?")
+            params.append(channel_id)
+        if start_date:
+            clauses.append("date(videos.published_at) >= date(?)")
+            params.append(start_date)
+        if end_date:
+            clauses.append("date(videos.published_at) <= date(?)")
+            params.append(end_date)
+
+        return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+    def list_video_details(
+        self,
+        limit=30,
+        offset=0,
+        keyword=None,
+        search_field="all",
+        channel_id=None,
+        start_date=None,
+        end_date=None,
+        sort_by="published_at",
+        sort_order="desc",
+    ):
+        """動画キャッシュを検索・絞り込み・並び替えして取得する。"""
+        where_sql, params = self._build_video_cache_filter(
+            keyword, search_field, channel_id, start_date, end_date
+        )
+        sort_columns = {
+            "published_at": "videos.published_at",
+            "title": "videos.title COLLATE NOCASE",
+            "channel_title": "channels.channel_title COLLATE NOCASE",
+        }
+        order_column = sort_columns.get(sort_by, sort_columns["published_at"])
+        order_direction = "ASC" if str(sort_order).lower() == "asc" else "DESC"
+
+        query = f"""
+            SELECT
+                videos.video_id,
+                videos.title,
+                videos.channel_id,
+                channels.channel_title,
+                videos.published_at,
+                videos.duration,
+                videos.thumbnail_default,
+                videos.thumbnail_medium,
+                videos.thumbnail_high
+            FROM videos
+            LEFT JOIN channels ON channels.channel_id = videos.channel_id
+            {where_sql}
+            ORDER BY {order_column} {order_direction}, videos.video_id ASC
+            LIMIT ? OFFSET ?
+        """
+        params.extend([limit, offset])
+
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+
+        keys = (
+            "video_id", "title", "channel_id", "channel_title", "published_at",
+            "duration", "thumbnail_default", "thumbnail_medium", "thumbnail_high",
+        )
+        return [dict(zip(keys, row)) for row in rows]
+
+    def count_videos(
+        self,
+        keyword=None,
+        search_field="all",
+        channel_id=None,
+        start_date=None,
+        end_date=None,
+    ):
+        """検索条件に一致する動画キャッシュ件数を返す。"""
+        where_sql, params = self._build_video_cache_filter(
+            keyword, search_field, channel_id, start_date, end_date
+        )
+        query = f"""
+            SELECT COUNT(*)
+            FROM videos
+            LEFT JOIN channels ON channels.channel_id = videos.channel_id
+            {where_sql}
+        """
+        with self._connect() as conn:
+            return conn.execute(query, params).fetchone()[0]
+
+    def count_channels(self):
+        """チャンネルキャッシュの件数を返す。"""
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+
+    def list_channels(self):
+        """動画キャッシュ検索用のチャンネル一覧を返す。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT channels.channel_id, channels.channel_title, COUNT(videos.video_id)
+                FROM channels
+                LEFT JOIN videos ON videos.channel_id = channels.channel_id
+                GROUP BY channels.channel_id, channels.channel_title
+                HAVING COUNT(videos.video_id) > 0
+                ORDER BY channels.channel_title COLLATE NOCASE ASC
+                """
+            ).fetchall()
+        return [
+            {"channel_id": row[0], "channel_title": row[1], "video_count": row[2]}
+            for row in rows
+        ]
+
     def get_video_details_by_id(self, video_id):
         """動画情報とチャンネル名を辞書形式で取得する。"""
         with self._connect() as conn:
