@@ -423,8 +423,95 @@ class YouTubeDB:
                 (tags_json, channel_id),
             )
 
+    @staticmethod
+    def _normalize_channel_tag(tag):
+        """タグを検証し、前後の空白を除去して返す。"""
+        if not isinstance(tag, str):
+            raise ValueError("タグは文字列で指定してください。")
+
+        normalized = tag.strip()
+        if not normalized:
+            raise ValueError("タグを空にすることはできません。")
+
+        return normalized
+
+    @staticmethod
+    def _get_channel_tags_from_connection(conn, channel_id):
+        row = conn.execute(
+            "SELECT tags FROM channels WHERE channel_id = ?",
+            (channel_id,),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"チャンネルが存在しません: {channel_id}")
+
+        if row[0] is None:
+            return []
+
+        tags = json.loads(row[0])
+        if not isinstance(tags, list):
+            raise ValueError(f"チャンネルタグのデータ形式が不正です: {channel_id}")
+
+        return tags
+
+    @staticmethod
+    def _save_channel_tags(conn, channel_id, tags):
+        conn.execute(
+            "UPDATE channels SET tags = ? WHERE channel_id = ?",
+            (json.dumps(tags, ensure_ascii=False), channel_id),
+        )
+
+    def insert_channel_tag(self, channel_id, tag):
+        """指定チャンネルにタグを追加する。重複タグは追加しない。"""
+        normalized = self._normalize_channel_tag(tag)
+
+        with self._connect() as conn:
+            tags = self._get_channel_tags_from_connection(conn, channel_id)
+            if normalized in tags:
+                raise ValueError(f"タグは既に登録されています: {normalized}")
+
+            tags.append(normalized)
+            self._save_channel_tags(conn, channel_id, tags)
+
+        return tags
+
+    def delete_channel_tag(self, channel_id, tag):
+        """指定チャンネルからタグを削除する。"""
+        normalized = self._normalize_channel_tag(tag)
+
+        with self._connect() as conn:
+            tags = self._get_channel_tags_from_connection(conn, channel_id)
+            if normalized not in tags:
+                raise ValueError(f"削除対象のタグが見つかりません: {normalized}")
+
+            tags.remove(normalized)
+            self._save_channel_tags(conn, channel_id, tags)
+
+        return tags
+
+    def update_channel_tag(self, channel_id, old_tag, new_tag):
+        """指定チャンネルのタグ名を変更する。"""
+        old_normalized = self._normalize_channel_tag(old_tag)
+        new_normalized = self._normalize_channel_tag(new_tag)
+
+        with self._connect() as conn:
+            tags = self._get_channel_tags_from_connection(conn, channel_id)
+            if old_normalized not in tags:
+                raise ValueError(f"更新対象のタグが見つかりません: {old_normalized}")
+
+            if old_normalized == new_normalized:
+                return tags
+
+            if new_normalized in tags:
+                raise ValueError(f"変更先のタグは既に登録されています: {new_normalized}")
+
+            tags[tags.index(old_normalized)] = new_normalized
+            self._save_channel_tags(conn, channel_id, tags)
+
+        return tags
+
     def get_channel_tags(self, channel_id):
-        """タグが未設定の場合は空のリストを返す。"""
+        """タグが未設定の場合、またはチャンネルが存在しない場合は空のリストを返す。"""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT tags FROM channels WHERE channel_id = ?",
