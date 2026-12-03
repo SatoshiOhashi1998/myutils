@@ -198,8 +198,8 @@ class YouTubeDB:
         start_date=None,
         end_date=None,
         sort_by="published_at",
-        channel_ids=None,
         sort_order="desc",
+        channel_ids=None,
     ):
         """動画キャッシュを検索・絞り込み・並び替えして取得する。"""
         where_sql, params = self._build_video_cache_filter(
