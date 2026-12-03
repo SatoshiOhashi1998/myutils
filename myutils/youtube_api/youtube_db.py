@@ -38,6 +38,7 @@ class YouTubeDB:
                 "thumbnail_default",
                 "thumbnail_medium",
                 "thumbnail_high",
+                "tags",
             ):
                 if column not in columns:
                     conn.execute(
