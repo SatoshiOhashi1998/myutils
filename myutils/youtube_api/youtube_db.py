@@ -30,20 +30,38 @@ class YouTubeDB:
             """)
 
             # Existing databases are upgraded in place; no cached data is dropped.
-            columns = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(channels)").fetchall()
-            }
+            # Re-read the schema for each column because another application
+            # process may have completed the same migration concurrently.
             for column in (
                 "thumbnail_default",
                 "thumbnail_medium",
                 "thumbnail_high",
                 "tags",
             ):
-                if column not in columns:
+                columns = {
+                    row[1]
+                    for row in conn.execute(
+                        "PRAGMA table_info(channels)"
+                    ).fetchall()
+                }
+                if column in columns:
+                    continue
+
+                try:
                     conn.execute(
                         f"ALTER TABLE channels ADD COLUMN {column} TEXT"
                     )
+                except sqlite3.OperationalError:
+                    # A second process may have added the column between the
+                    # schema check and ALTER TABLE. Ignore only that case.
+                    columns = {
+                        row[1]
+                        for row in conn.execute(
+                            "PRAGMA table_info(channels)"
+                        ).fetchall()
+                    }
+                    if column not in columns:
+                        raise
 
             conn.execute("""
             CREATE TABLE IF NOT EXISTS videos (
