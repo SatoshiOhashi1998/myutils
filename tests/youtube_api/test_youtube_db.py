@@ -751,3 +751,126 @@ def test_count_videos_and_channels_support_search(tmp_path):
     assert db.count_videos() == 3
     assert db.count_videos(keyword="Favorite") == 2
     assert db.count_channels() == 2
+
+
+
+def test_insert_channel_tag_adds_tag_and_strips_whitespace(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+
+    result = db.insert_channel_tag("channel1", "  勉強  ")
+
+    assert result == ["勉強"]
+    assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+def test_insert_channel_tag_rejects_duplicate_tag(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    with pytest.raises(ValueError, match="既に登録"):
+        db.insert_channel_tag("channel1", " 勉強 ")
+
+    assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+@pytest.mark.parametrize("tag", ["", "   ", None, 123])
+def test_insert_channel_tag_rejects_invalid_tag(tmp_path, tag):
+    db = create_db(tmp_path)
+    create_channel(db)
+
+    with pytest.raises(ValueError):
+        db.insert_channel_tag("channel1", tag)
+
+    assert db.get_channel_tags("channel1") == []
+
+
+def test_insert_channel_tag_rejects_unknown_channel(tmp_path):
+    db = create_db(tmp_path)
+
+    with pytest.raises(ValueError, match="チャンネルが存在しません"):
+        db.insert_channel_tag("unknown", "勉強")
+
+
+def test_delete_channel_tag_removes_only_target_tag(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強", "音楽", "ゲーム"])
+
+    result = db.delete_channel_tag("channel1", " 音楽 ")
+
+    assert result == ["勉強", "ゲーム"]
+    assert db.get_channel_tags("channel1") == ["勉強", "ゲーム"]
+
+
+def test_delete_channel_tag_allows_empty_tag_list(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    assert db.delete_channel_tag("channel1", "勉強") == []
+    assert db.get_channel_tags("channel1") == []
+
+
+def test_delete_channel_tag_rejects_missing_tag(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    with pytest.raises(ValueError, match="削除対象"):
+        db.delete_channel_tag("channel1", "音楽")
+
+    assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+def test_update_channel_tag_renames_tag_in_place(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強", "音楽"])
+
+    result = db.update_channel_tag("channel1", "勉強", " 学習 ")
+
+    assert result == ["学習", "音楽"]
+    assert db.get_channel_tags("channel1") == ["学習", "音楽"]
+
+
+def test_update_channel_tag_rejects_duplicate_new_name(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強", "音楽"])
+
+    with pytest.raises(ValueError, match="既に登録"):
+        db.update_channel_tag("channel1", "勉強", " 音楽 ")
+
+    assert db.get_channel_tags("channel1") == ["勉強", "音楽"]
+
+
+def test_update_channel_tag_rejects_missing_old_tag(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    with pytest.raises(ValueError, match="更新対象"):
+        db.update_channel_tag("unknown", "勉強", "学習")
+
+    assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+def test_update_channel_tag_rejects_empty_new_name(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    with pytest.raises(ValueError):
+        db.update_channel_tag("channel1", "勉強", "  ")
+
+    assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+def test_update_channel_tag_same_name_is_noop(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["勉強"])
+
+    assert db.update_channel_tag("channel1", "勉強", " 勉強 ") == ["勉強"]
