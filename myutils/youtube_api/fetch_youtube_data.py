@@ -229,7 +229,6 @@ class YouTubeAPI:
         """
         import re
         from datetime import date, datetime, time, timedelta
-        from zoneinfo import ZoneInfo
 
         if not isinstance(channel_id, str) or not re.fullmatch(
             r"UC[A-Za-z0-9_-]{22}", channel_id
@@ -245,7 +244,10 @@ class YouTubeAPI:
         if start > end:
             raise ValueError("開始日は終了日以前の日付を指定してください。")
 
-        jst = ZoneInfo("Asia/Tokyo")
+        # Japan does not observe daylight saving time; using a fixed UTC+9
+        # offset avoids relying on OS timezone databases (not bundled on some
+        # Windows Python installations).
+        jst = timezone(timedelta(hours=9))
         published_after = datetime.combine(
             start, time.min, tzinfo=jst
         ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
