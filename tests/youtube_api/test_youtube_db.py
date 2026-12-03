@@ -68,6 +68,47 @@ def test_db_initialization_creates_tables(tmp_path):
     assert "videos" in tables
 
 
+def test_db_initialization_adds_tags_to_existing_channels_table(tmp_path):
+    db_path = tmp_path / "legacy-youtube.db"
+
+    # Simulate a database created before channel tags were introduced.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE channels (
+                channel_id TEXT PRIMARY KEY,
+                channel_title TEXT NOT NULL,
+                thumbnail_default TEXT,
+                thumbnail_medium TEXT,
+                thumbnail_high TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO channels (channel_id, channel_title)
+            VALUES (?, ?)
+            """,
+            ("channel1", "Existing Channel"),
+        )
+
+    db = YouTubeDB(db_path)
+
+    with db._connect() as conn:
+        columns = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(channels)").fetchall()
+        }
+        row = conn.execute(
+            "SELECT channel_title, tags FROM channels WHERE channel_id = ?",
+            ("channel1",),
+        ).fetchone()
+
+    assert "tags" in columns
+    assert row == ("Existing Channel", None)
+    assert db.get_channel_tags("channel1") == []
+
+
 def test_db_initialization_creates_tags_column(tmp_path):
     db = create_db(tmp_path)
 
