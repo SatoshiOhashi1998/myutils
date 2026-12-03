@@ -881,3 +881,39 @@ def test_update_channel_tag_same_name_is_noop(tmp_path):
     db.update_channel_tags("channel1", ["勉強"])
 
     assert db.update_channel_tag("channel1", "勉強", " 勉強 ") == ["勉強"]
+
+
+def test_same_tag_can_be_used_by_different_channels(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel 1")
+    create_channel(db, "channel2", "Channel 2")
+
+    assert db.insert_channel_tag("channel1", "勉強") == ["勉強"]
+    assert db.insert_channel_tag("channel2", "勉強") == ["勉強"]
+    assert db.get_channel_tags("channel1") == ["勉強"]
+    assert db.get_channel_tags("channel2") == ["勉強"]
+
+
+def test_list_all_channels_includes_channels_without_videos_and_tags(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel With Video")
+    create_channel(db, "channel2", "Channel Without Video")
+    create_video(db, channel_id="channel1")
+    db.update_channel_tags("channel2", ["勉強", "音楽"])
+
+    result = db.list_all_channels()
+
+    assert result == [
+        {
+            "channel_id": "channel1",
+            "channel_title": "Channel With Video",
+            "video_count": 1,
+            "tags": [],
+        },
+        {
+            "channel_id": "channel2",
+            "channel_title": "Channel Without Video",
+            "video_count": 0,
+            "tags": ["勉強", "音楽"],
+        },
+    ]
