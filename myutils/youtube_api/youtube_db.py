@@ -273,6 +273,33 @@ class YouTubeDB:
             for row in rows
         ]
 
+    def list_all_channels(self):
+        """動画キャッシュの有無にかかわらず、全チャンネルキャッシュを返す。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    channels.channel_id,
+                    channels.channel_title,
+                    COUNT(videos.video_id),
+                    channels.tags
+                FROM channels
+                LEFT JOIN videos ON videos.channel_id = channels.channel_id
+                GROUP BY channels.channel_id, channels.channel_title, channels.tags
+                ORDER BY channels.channel_title COLLATE NOCASE ASC
+                """
+            ).fetchall()
+
+        return [
+            {
+                "channel_id": row[0],
+                "channel_title": row[1],
+                "video_count": row[2],
+                "tags": json.loads(row[3]) if row[3] else [],
+            }
+            for row in rows
+        ]
+
     def get_video_details_by_id(self, video_id):
         """動画情報とチャンネル名を辞書形式で取得する。"""
         with self._connect() as conn:
