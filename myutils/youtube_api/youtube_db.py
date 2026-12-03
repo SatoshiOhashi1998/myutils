@@ -140,9 +140,9 @@ class YouTubeDB:
         keyword=None,
         search_field="all",
         channel_id=None,
-        channel_ids=None,
         start_date=None,
         end_date=None,
+        channel_ids=None,
     ):
         """Build safe WHERE clauses for video cache searches."""
         clauses = []
@@ -195,15 +195,20 @@ class YouTubeDB:
         keyword=None,
         search_field="all",
         channel_id=None,
-        channel_ids=None,
         start_date=None,
         end_date=None,
         sort_by="published_at",
+        channel_ids=None,
         sort_order="desc",
     ):
         """動画キャッシュを検索・絞り込み・並び替えして取得する。"""
         where_sql, params = self._build_video_cache_filter(
-            keyword, search_field, channel_id, channel_ids, start_date, end_date
+            keyword=keyword,
+            search_field=search_field,
+            channel_id=channel_id,
+            start_date=start_date,
+            end_date=end_date,
+            channel_ids=channel_ids,
         )
         sort_columns = {
             "published_at": "videos.published_at",
@@ -246,13 +251,18 @@ class YouTubeDB:
         keyword=None,
         search_field="all",
         channel_id=None,
-        channel_ids=None,
         start_date=None,
         end_date=None,
+        channel_ids=None,
     ):
         """検索条件に一致する動画キャッシュ件数を返す。"""
         where_sql, params = self._build_video_cache_filter(
-            keyword, search_field, channel_id, channel_ids, start_date, end_date
+            keyword=keyword,
+            search_field=search_field,
+            channel_id=channel_id,
+            start_date=start_date,
+            end_date=end_date,
+            channel_ids=channel_ids,
         )
         query = f"""
             SELECT COUNT(*)
