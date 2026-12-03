@@ -161,6 +161,7 @@ class YouTubeDB:
         channel_id=None,
         start_date=None,
         end_date=None,
+        channel_ids=None,
     ):
         """Build safe WHERE clauses for video cache searches."""
         clauses = []
@@ -187,6 +188,16 @@ class YouTubeDB:
         if channel_id:
             clauses.append("videos.channel_id = ?")
             params.append(channel_id)
+
+        if channel_ids is not None:
+            unique_channel_ids = list(dict.fromkeys(channel_ids))
+            if unique_channel_ids:
+                placeholders = ", ".join("?" for _ in unique_channel_ids)
+                clauses.append(f"videos.channel_id IN ({placeholders})")
+                params.extend(unique_channel_ids)
+            else:
+                clauses.append("1 = 0")
+
         if start_date:
             clauses.append("date(videos.published_at) >= date(?)")
             params.append(start_date)
@@ -207,10 +218,16 @@ class YouTubeDB:
         end_date=None,
         sort_by="published_at",
         sort_order="desc",
+        channel_ids=None,
     ):
         """動画キャッシュを検索・絞り込み・並び替えして取得する。"""
         where_sql, params = self._build_video_cache_filter(
-            keyword, search_field, channel_id, start_date, end_date
+            keyword=keyword,
+            search_field=search_field,
+            channel_id=channel_id,
+            start_date=start_date,
+            end_date=end_date,
+            channel_ids=channel_ids,
         )
         sort_columns = {
             "published_at": "videos.published_at",
@@ -255,10 +272,16 @@ class YouTubeDB:
         channel_id=None,
         start_date=None,
         end_date=None,
+        channel_ids=None,
     ):
         """検索条件に一致する動画キャッシュ件数を返す。"""
         where_sql, params = self._build_video_cache_filter(
-            keyword, search_field, channel_id, start_date, end_date
+            keyword=keyword,
+            search_field=search_field,
+            channel_id=channel_id,
+            start_date=start_date,
+            end_date=end_date,
+            channel_ids=channel_ids,
         )
         query = f"""
             SELECT COUNT(*)
@@ -268,6 +291,56 @@ class YouTubeDB:
         """
         with self._connect() as conn:
             return conn.execute(query, params).fetchone()[0]
+
+    def list_channel_ids_by_tag(self, tag):
+        """指定タグが登録されたチャンネルIDをチャンネル名順で返す。"""
+        if not isinstance(tag, str) or not tag.strip():
+            raise ValueError("tag must be a non-empty string")
+
+        target_tag = tag.strip()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT channel_id, tags
+                FROM channels
+                ORDER BY channel_title COLLATE NOCASE ASC, channel_id ASC
+                """
+            ).fetchall()
+
+        channel_ids = []
+        for channel_id, tags_json in rows:
+            if not tags_json:
+                continue
+            try:
+                tags = json.loads(tags_json)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(tags, list) and target_tag in tags:
+                channel_ids.append(channel_id)
+
+        return channel_ids
+
+    def list_tags(self):
+        """全チャンネルに登録されているタグを重複なく返す。"""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT tags FROM channels").fetchall()
+
+        tags = set()
+        for (tags_json,) in rows:
+            if not tags_json:
+                continue
+            try:
+                channel_tags = json.loads(tags_json)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(channel_tags, list):
+                tags.update(
+                    tag.strip()
+                    for tag in channel_tags
+                    if isinstance(tag, str) and tag.strip()
+                )
+
+        return sorted(tags, key=str.casefold)
 
     def count_channels(self):
         """チャンネルキャッシュの件数を返す。"""
