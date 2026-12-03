@@ -697,6 +697,105 @@ def test_update_channel_tags_stores_json(tmp_path):
 
 
 # ============================================================
+# Tag-based video cache filtering
+# ============================================================
+
+
+def test_list_tags_returns_unique_sorted_tags_across_channels(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel One")
+    create_channel(db, "channel2", "Channel Two")
+    create_channel(db, "channel3", "Channel Three")
+
+    db.update_channel_tags("channel1", ["お気に入り", "ゲーム"])
+    db.update_channel_tags("channel2", ["お気に入り", "雑談"])
+    db.update_channel_tags("channel3", [])
+
+    assert db.list_tags() == ["お気に入り", "ゲーム", "雑談"]
+
+
+def test_list_channel_ids_by_tag_uses_exact_tag_match_and_channel_order(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Zulu Channel")
+    create_channel(db, "channel2", "Alpha Channel")
+    create_channel(db, "channel3", "Other Channel")
+
+    db.update_channel_tags("channel1", ["game"])
+    db.update_channel_tags("channel2", ["gameplay"])
+    db.update_channel_tags("channel3", ["game"])
+
+    assert db.list_channel_ids_by_tag("game") == ["channel3", "channel1"]
+
+
+def test_list_channel_ids_by_tag_returns_empty_for_unknown_tag(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    db.update_channel_tags("channel1", ["music"])
+
+    assert db.list_channel_ids_by_tag("unknown") == []
+
+
+def test_list_channel_ids_by_tag_rejects_blank_tag(tmp_path):
+    db = create_db(tmp_path)
+
+    with pytest.raises(ValueError):
+        db.list_channel_ids_by_tag("  ")
+
+
+def test_list_video_details_filters_by_multiple_channel_ids(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel One")
+    create_channel(db, "channel2", "Channel Two")
+    create_channel(db, "channel3", "Channel Three")
+    create_video(db, "video1", "First", "channel1")
+    create_video(db, "video2", "Second", "channel2")
+    create_video(db, "video3", "Third", "channel3")
+
+    result = db.list_video_details(
+        channel_ids=["channel1", "channel2", "channel1"],
+    )
+
+    assert [item["video_id"] for item in result] == ["video2", "video1"]
+
+
+def test_count_videos_filters_by_multiple_channel_ids(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Channel One")
+    create_channel(db, "channel2", "Channel Two")
+    create_channel(db, "channel3", "Channel Three")
+    create_video(db, "video1", "First", "channel1")
+    create_video(db, "video2", "Second", "channel2")
+    create_video(db, "video3", "Third", "channel3")
+
+    assert db.count_videos(channel_ids=["channel1", "channel2"]) == 2
+
+
+def test_empty_channel_ids_match_no_videos(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db)
+    create_video(db)
+
+    assert db.list_video_details(channel_ids=[]) == []
+    assert db.count_videos(channel_ids=[]) == 0
+
+
+def test_multiple_channel_ids_can_be_combined_with_other_filters(tmp_path):
+    db = create_db(tmp_path)
+    create_channel(db, "channel1", "Favorite One")
+    create_channel(db, "channel2", "Favorite Two")
+    create_channel(db, "channel3", "Other")
+    create_video(db, "video1", "Target", "channel1", "2026-01-01T00:00:00Z")
+    create_video(db, "video2", "Target", "channel2", "2026-01-02T00:00:00Z")
+    create_video(db, "video3", "Target", "channel3", "2026-01-02T00:00:00Z")
+
+    assert db.count_videos(
+        keyword="Favorite",
+        channel_ids=["channel1", "channel2"],
+        start_date="2026-01-02",
+    ) == 1
+
+
+# ============================================================
 # Video cache listing
 # ============================================================
 
