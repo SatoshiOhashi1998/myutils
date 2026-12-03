@@ -852,9 +852,16 @@ def test_update_channel_tag_rejects_missing_old_tag(tmp_path):
     db.update_channel_tags("channel1", ["勉強"])
 
     with pytest.raises(ValueError, match="更新対象"):
-        db.update_channel_tag("unknown", "勉強", "学習")
+        db.update_channel_tag("channel1", "音楽", "学習")
 
     assert db.get_channel_tags("channel1") == ["勉強"]
+
+
+def test_update_channel_tag_rejects_unknown_channel(tmp_path):
+    db = create_db(tmp_path)
+
+    with pytest.raises(ValueError, match="チャンネルが存在しません"):
+        db.update_channel_tag("unknown", "勉強", "学習")
 
 
 def test_update_channel_tag_rejects_empty_new_name(tmp_path):
