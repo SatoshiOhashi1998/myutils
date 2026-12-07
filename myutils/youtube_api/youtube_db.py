@@ -85,19 +85,21 @@ class YouTubeDB:
             )
 
             conn.execute("""
-            CREATE TABLE IF NOT EXISTS channel_sync_state (
-                channel_id TEXT PRIMARY KEY,
-                uploads_playlist_id TEXT,
-                oldest_synced_at TEXT,
-                newest_synced_at TEXT,
-                FOREIGN KEY (channel_id) REFERENCES channels(channel_id) ON DELETE CASCADE
-            );
-            CREATE TABLE IF NOT EXISTS video_broadcast_state (
-                video_id TEXT PRIMARY KEY,
-                is_live_broadcast INTEGER NOT NULL,
-                checked_at TEXT NOT NULL,
-                FOREIGN KEY (video_id) REFERENCES videos(video_id) ON DELETE CASCADE
-            );
+                CREATE TABLE IF NOT EXISTS channel_sync_state (
+                    channel_id TEXT PRIMARY KEY,
+                    uploads_playlist_id TEXT,
+                    oldest_synced_at TEXT,
+                    newest_synced_at TEXT,
+                    FOREIGN KEY (channel_id) REFERENCES channels(channel_id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS video_broadcast_state (
+                    video_id TEXT PRIMARY KEY,
+                    is_live_broadcast INTEGER NOT NULL,
+                    checked_at TEXT NOT NULL,
+                    FOREIGN KEY (video_id) REFERENCES videos(video_id) ON DELETE CASCADE
+                )
             """)
             # Migrate the legacy live-state cache without deleting its source table.
             legacy_table = conn.execute(
