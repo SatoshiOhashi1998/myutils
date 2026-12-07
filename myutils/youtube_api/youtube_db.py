@@ -84,6 +84,41 @@ class YouTubeDB:
                 "CREATE INDEX IF NOT EXISTS idx_videos_published_at ON videos(published_at DESC);"
             )
 
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS channel_sync_state (
+                    channel_id TEXT PRIMARY KEY,
+                    uploads_playlist_id TEXT,
+                    oldest_synced_at TEXT,
+                    newest_synced_at TEXT,
+                    FOREIGN KEY (channel_id) REFERENCES channels(channel_id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS video_broadcast_state (
+                    video_id TEXT PRIMARY KEY,
+                    is_live_broadcast INTEGER NOT NULL,
+                    checked_at TEXT NOT NULL,
+                    FOREIGN KEY (video_id) REFERENCES videos(video_id) ON DELETE CASCADE
+                )
+            """)
+            # Migrate the legacy live-state cache without deleting its source table.
+            legacy_table = conn.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'video_live_state'
+                """
+            ).fetchone()
+            if legacy_table:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO video_broadcast_state (
+                        video_id, is_live_broadcast, checked_at
+                    )
+                    SELECT video_id, is_live, checked_at
+                    FROM video_live_state
+                    """
+                )
+
     def insert_channel(self, channel_id, channel_title):
         with self._connect() as conn:
             conn.execute(
@@ -641,3 +676,97 @@ class YouTubeDB:
             return []
 
         return json.loads(row[0])
+
+
+    # ------------------------------------------------------------
+    # Channel synchronization state
+    # ------------------------------------------------------------
+
+    def get_channel_sync_state(self, channel_id):
+        """チャンネルのアップロード同期状態を取得する。"""
+        with self._connect() as conn:
+            return conn.execute(
+                """
+                SELECT channel_id, uploads_playlist_id,
+                       oldest_synced_at, newest_synced_at
+                FROM channel_sync_state
+                WHERE channel_id = ?
+                """,
+                (channel_id,),
+            ).fetchone()
+
+    def set_channel_sync_state(
+        self,
+        channel_id,
+        uploads_playlist_id=None,
+        oldest_synced_at=None,
+        newest_synced_at=None,
+    ):
+        """同期範囲を更新する。None は既存値を保持する。"""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO channel_sync_state (
+                    channel_id, uploads_playlist_id,
+                    oldest_synced_at, newest_synced_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    uploads_playlist_id = COALESCE(
+                        excluded.uploads_playlist_id,
+                        channel_sync_state.uploads_playlist_id
+                    ),
+                    oldest_synced_at = COALESCE(
+                        excluded.oldest_synced_at,
+                        channel_sync_state.oldest_synced_at
+                    ),
+                    newest_synced_at = COALESCE(
+                        excluded.newest_synced_at,
+                        channel_sync_state.newest_synced_at
+                    )
+                """,
+                (
+                    channel_id,
+                    uploads_playlist_id,
+                    oldest_synced_at,
+                    newest_synced_at,
+                ),
+            )
+
+    # ------------------------------------------------------------
+    # Live archive classification cache
+    # ------------------------------------------------------------
+
+    def set_video_broadcast_state(self, video_id, is_live_broadcast, checked_at):
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO video_broadcast_state (
+                    video_id, is_live_broadcast, checked_at
+                )
+                VALUES (?, ?, ?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    is_live_broadcast = excluded.is_live_broadcast,
+                    checked_at = excluded.checked_at
+                """,
+                (video_id, int(bool(is_live_broadcast)), checked_at),
+            )
+
+    def get_video_broadcast_state(self, video_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT video_id, is_live_broadcast, checked_at
+                FROM video_broadcast_state
+                WHERE video_id = ?
+                """,
+                (video_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "video_id": row[0],
+            "is_live_broadcast": bool(row[1]),
+            "checked_at": row[2],
+        }
+

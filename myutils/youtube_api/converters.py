@@ -64,3 +64,25 @@ def channel_from_api_item(item):
         "thumbnail_medium": thumbnails.get("medium", {}).get("url"),
         "thumbnail_high": thumbnails.get("high", {}).get("url"),
     }
+
+
+
+def video_from_playlist_item(item):
+    """Uploads Playlist itemをDB保存形式へ変換する。"""
+    snippet = item.get("snippet", {})
+    content_details = item.get("contentDetails", {})
+    resource = snippet.get("resourceId", {})
+    thumbnails = snippet.get("thumbnails", {})
+    return {
+        "video_id": resource.get("videoId"),
+        "title": snippet.get("title", ""),
+        "channel_id": (
+            snippet.get("videoOwnerChannelId")
+            or snippet.get("channelId")
+        ),
+        "published_at": content_details.get("videoPublishedAt"),
+        "duration": None,
+        "thumbnail_default": thumbnails.get("default", {}).get("url"),
+        "thumbnail_medium": thumbnails.get("medium", {}).get("url"),
+        "thumbnail_high": thumbnails.get("high", {}).get("url"),
+    }
