@@ -796,7 +796,8 @@ def test_list_video_details_filters_by_multiple_channel_ids(tmp_path):
         channel_ids=["channel1", "channel2", "channel1"],
     )
 
-    assert [item["video_id"] for item in result] == ["video2", "video1"]
+    # Both videos have the same published_at; the query breaks ties by video_id ASC.
+    assert [item["video_id"] for item in result] == ["video1", "video2"]
 
 
 def test_count_videos_filters_by_multiple_channel_ids(tmp_path):
