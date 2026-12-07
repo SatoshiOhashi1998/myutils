@@ -9,6 +9,7 @@ from .converters import (
     parse_duration,
     video_from_api_item,
     video_from_search_item,
+    video_from_playlist_item,
 )
 
 
@@ -444,3 +445,202 @@ class YouTubeAPI:
                     live_video_ids.add(item["id"])
 
         return live_video_ids
+
+
+    # ------------------------------------------------------------
+    # Uploads playlist and incremental channel synchronization
+    # ------------------------------------------------------------
+
+    def get_channel_uploads_playlist_id(self, channel_id):
+        state = self.db.get_channel_sync_state(channel_id)
+        if state and state[1]:
+            return state[1]
+
+        response = self.client.call(
+            "channels", "list",
+            part="contentDetails,snippet",
+            id=channel_id,
+        )
+        items = response.get("items", [])
+        if not items:
+            return None
+
+        item = items[0]
+        uploads_id = (
+            item.get("contentDetails", {})
+            .get("relatedPlaylists", {})
+            .get("uploads")
+        )
+        if not uploads_id:
+            return None
+
+        snippet = item.get("snippet", {})
+        channel = channel_from_api_item(item)
+        self.db.upsert_channel(channel)
+        self.db.set_channel_sync_state(
+            channel_id, uploads_playlist_id=uploads_id
+        )
+        return uploads_id
+
+    def _fetch_channel_uploads_playlist_id(self, channel_id):
+        """キャッシュを使わずUploads Playlist IDを再取得する。"""
+        response = self.client.call(
+            "channels", "list",
+            part="contentDetails,snippet",
+            id=channel_id,
+        )
+        items = response.get("items", [])
+        if not items:
+            return None
+        item = items[0]
+        uploads_id = (
+            item.get("contentDetails", {})
+            .get("relatedPlaylists", {})
+            .get("uploads")
+        )
+        if not uploads_id:
+            return None
+        self.db.upsert_channel(channel_from_api_item(item))
+        return uploads_id
+
+    def get_playlist_videos(self, playlist_id, max_results=50, page_token=None):
+        params = {
+            "part": "snippet,contentDetails",
+            "playlistId": playlist_id,
+            "maxResults": min(max(int(max_results), 1), 50),
+        }
+        if page_token is not None:
+            params["pageToken"] = page_token
+        return self.client.call("playlistItems", "list", **params)
+
+    def is_channel_sync_complete(self, channel_id, start_date, end_date):
+        state = self.db.get_channel_sync_state(channel_id)
+        if not state or not state[2] or not state[3]:
+            return False
+        start = _to_utc_z(start_date)
+        end = _to_utc_z(end_date)
+        return state[2] <= start and state[3] >= end
+
+    def refresh_channel_videos(
+        self, channel_id, start_date, end_date, max_results=50
+    ):
+        """指定範囲をUploads Playlistから再走査し、キャッシュを更新する。"""
+        start = _to_utc_z(start_date)
+        end = _to_utc_z(end_date)
+        playlist_id = self._fetch_channel_uploads_playlist_id(channel_id)
+        if not playlist_id:
+            return False
+
+        page_token = None
+        while True:
+            response = self.get_playlist_videos(
+                playlist_id, max_results=max_results, page_token=page_token
+            )
+            items = response.get("items", [])
+            reached_start = False
+            for item in items:
+                video = video_from_playlist_item(item)
+                published_at = video.get("published_at")
+                video_id = video.get("video_id")
+                if not video_id or not published_at:
+                    continue
+                video["channel_id"] = video.get("channel_id") or channel_id
+                if start <= published_at < end:
+                    self.db.upsert_video(video)
+                elif published_at < start:
+                    reached_start = True
+            if reached_start or not items:
+                break
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+
+        self.db.set_channel_sync_state(
+            channel_id,
+            uploads_playlist_id=playlist_id,
+            oldest_synced_at=start,
+            newest_synced_at=end,
+        )
+        return True
+
+    def sync_channel_videos(
+        self, channel_id, start_date, end_date, max_results=50
+    ):
+        """未同期の期間だけUploads Playlistを走査して動画キャッシュを補完する。"""
+        start = _to_utc_z(start_date)
+        end = _to_utc_z(end_date)
+        if self.is_channel_sync_complete(channel_id, start, end):
+            return True
+
+        playlist_id = self.get_channel_uploads_playlist_id(channel_id)
+        if not playlist_id:
+            return False
+
+        page_token = None
+        oldest_seen = None
+        while True:
+            response = self.get_playlist_videos(
+                playlist_id, max_results=max_results, page_token=page_token
+            )
+            items = response.get("items", [])
+            if not items:
+                break
+
+            reached_start = False
+            for item in items:
+                video = video_from_playlist_item(item)
+                published_at = video.get("published_at")
+                video_id = video.get("video_id")
+                if not video_id or not published_at:
+                    continue
+                video["channel_id"] = video.get("channel_id") or channel_id
+                if start <= published_at < end:
+                    self.db.upsert_video(video)
+                oldest_seen = published_at
+
+            if oldest_seen and oldest_seen < start:
+                reached_start = True
+            if reached_start:
+                break
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+
+        # newest_synced_at is advanced only after a successful complete scan.
+        self.db.set_channel_sync_state(
+            channel_id,
+            uploads_playlist_id=playlist_id,
+            newest_synced_at=end,
+        )
+        return True
+
+    def get_live_broadcast_video_ids(self, video_ids):
+        """ライブ配信アーカイブに該当する動画IDをキャッシュ付きで返す。"""
+        video_ids = list(dict.fromkeys(video_ids))
+        live_ids = set()
+        missing = []
+        for video_id in video_ids:
+            state = self.db.get_video_broadcast_state(video_id)
+            if state is None:
+                missing.append(video_id)
+            elif state["is_live_broadcast"]:
+                live_ids.add(video_id)
+
+        checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for batch in _chunks(missing, 50):
+            response = self.client.call(
+                "videos", "list",
+                part="liveStreamingDetails",
+                id=",".join(batch),
+            )
+            returned = set()
+            for item in response.get("items", []):
+                video_id = item["id"]
+                returned.add(video_id)
+                is_live = "liveStreamingDetails" in item
+                self.db.set_video_broadcast_state(video_id, is_live, checked_at)
+                if is_live:
+                    live_ids.add(video_id)
+            # APIで返らなかったIDは未判定のまま残す。
+        return live_ids
+
