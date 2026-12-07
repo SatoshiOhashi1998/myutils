@@ -99,6 +99,23 @@ class YouTubeDB:
                 FOREIGN KEY (video_id) REFERENCES videos(video_id) ON DELETE CASCADE
             );
             """)
+            # Migrate the legacy live-state cache without deleting its source table.
+            legacy_table = conn.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'video_live_state'
+                """
+            ).fetchone()
+            if legacy_table:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO video_broadcast_state (
+                        video_id, is_live_broadcast, checked_at
+                    )
+                    SELECT video_id, is_live, checked_at
+                    FROM video_live_state
+                    """
+                )
 
     def insert_channel(self, channel_id, channel_title):
         with self._connect() as conn:
