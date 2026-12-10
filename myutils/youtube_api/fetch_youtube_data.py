@@ -2,7 +2,7 @@
 # ---------------------------------------------
 # YouTube Data API
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from .converters import (
     channel_from_api_item,
