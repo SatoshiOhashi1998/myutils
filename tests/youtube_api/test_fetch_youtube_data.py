@@ -1,5 +1,5 @@
-from datetime import datetime
-from unittest.mock import MagicMock
+from datetime import date, datetime
+from unittest.mock import MagicMock\n\nimport pytest
 
 from myutils.youtube_api.fetch_youtube_data import (
     YouTubeAPI,
@@ -1058,3 +1058,31 @@ def test_get_video_details_with_cache_force_refresh_updates_cache(tmp_path):
         "video1",
         part="snippet,contentDetails",
     )
+
+
+
+# ----------------------------------------------------------------------
+# UTC date conversion
+# ----------------------------------------------------------------------
+
+
+def test_to_utc_z_converts_date_to_midnight():
+    assert _to_utc_z(date(2026, 9, 1)) == "2026-09-01T00:00:00Z"
+
+
+def test_to_utc_z_end_date_is_exclusive_next_day_boundary():
+    assert _to_utc_z(date(2026, 9, 1), end_date=True) == "2026-09-02T00:00:00Z"
+
+
+def test_to_utc_z_accepts_short_date_string():
+    assert _to_utc_z("2026-9-1") == "2026-09-01T00:00:00Z"
+
+
+def test_to_utc_z_rejects_empty_string():
+    with pytest.raises(ValueError, match="date is required"):
+        _to_utc_z("   ")
+
+
+def test_to_utc_z_rejects_invalid_date():
+    with pytest.raises(ValueError):
+        _to_utc_z("2026-02-30")

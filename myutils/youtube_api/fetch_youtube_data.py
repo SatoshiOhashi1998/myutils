@@ -2,7 +2,7 @@
 # ---------------------------------------------
 # YouTube Data API
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from .converters import (
     channel_from_api_item,
@@ -16,10 +16,9 @@ from .converters import (
 def to_utc_z(value, end_date=False):
     """Convert a date/time value to a UTC RFC 3339 string ending in Z.
 
-    Naive datetime values and naive ISO datetime strings are treated as UTC
-    for backward compatibility. Date-only values represent midnight unless
-    end_date is True, in which case they represent the final second of that
-    day. ISO datetime strings with an explicit offset are converted to UTC.
+    Date-only values represent midnight. When end_date is True, the exclusive
+    upper boundary is midnight at the start of the following day. Naive
+    datetimes are treated as UTC; timezone-aware datetimes are converted to UTC.
     """
     if value is None:
         return None
@@ -27,27 +26,31 @@ def to_utc_z(value, end_date=False):
     if isinstance(value, datetime):
         dt = value
     elif isinstance(value, date):
-        dt = datetime.combine(
-            value,
-            time(23, 59, 59) if end_date else time.min,
-        )
+        target_date = value + timedelta(days=1) if end_date else value
+        dt = datetime.combine(target_date, time.min)
     elif isinstance(value, str):
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("date is required")
+
         try:
-            parsed_date = date.fromisoformat(value)
+            parsed_date = datetime.strptime(normalized, "%Y-%m-%d").date()
         except ValueError:
             try:
                 dt = datetime.fromisoformat(
-                    value[:-1] + "+00:00" if value.endswith("Z") else value
+                    normalized[:-1] + "+00:00"
+                    if normalized.endswith(("Z", "z"))
+                    else normalized
                 )
-            except ValueError:
-                return value if value.endswith("Z") else value + "Z"
+            except ValueError as exc:
+                raise ValueError(f"invalid date: {value}") from exc
         else:
-            dt = datetime.combine(
-                parsed_date,
-                time(23, 59, 59) if end_date else time.min,
+            target_date = (
+                parsed_date + timedelta(days=1) if end_date else parsed_date
             )
+            dt = datetime.combine(target_date, time.min)
     else:
-        return value
+        raise TypeError("value must be a date, datetime, string, or None")
 
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
