@@ -125,7 +125,7 @@ class Note:
         （下位見出しを含む）だけを置き換える。見出しが存在しない場合は
         ## 見出し を末尾に追加する。
         """
-        heading_pattern = re.compile(r"^(#{1,6})[ \\t]+(.+?)\\s*$")
+        heading_pattern = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
         lines = self.content.splitlines()
         new_lines: list[str] = []
         capturing = False
@@ -171,7 +171,7 @@ class Note:
             if new_content:
                 new_lines.extend(new_content.splitlines())
 
-        self.content = "\\n".join(new_lines)
+        self.content = "\n".join(new_lines)
         self.save()
 
     def get_content_by_heading(self, target_heading: str) -> str | None:
