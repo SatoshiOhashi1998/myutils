@@ -121,35 +121,33 @@ class Note:
         """
         指定した見出しの本文を置き換える。
 
-        見出しが存在しない場合は ## 見出し を末尾に追加する。
+        対象見出しと次の同階層以上の見出しは保持し、その間の本文
+        （下位見出しを含む）だけを置き換える。見出しが存在しない場合は
+        ## 見出し を末尾に追加する。
         """
+        heading_pattern = re.compile(r"^(#{1,6})[ \\t]+(.+?)\\s*$")
         lines = self.content.splitlines()
         new_lines: list[str] = []
-
         capturing = False
         target_level = 0
         replaced = False
 
         for line in lines:
-            is_heading = line.startswith("#")
-
-            if is_heading:
-                level = len(line.split()[0])
-                heading_text = line.lstrip("#").strip()
-            else:
-                level = 0
-                heading_text = ""
+            match = heading_pattern.match(line)
+            is_heading = match is not None
+            level = len(match.group(1)) if match else 0
+            heading_text = match.group(2).strip() if match else ""
 
             if capturing:
                 if is_heading and level <= target_level:
                     if not replaced:
                         if new_content:
-                            new_lines.extend(
-                                new_content.splitlines()
-                            )
+                            new_lines.extend(new_content.splitlines())
                         replaced = True
-
                     capturing = False
+                else:
+                    # 置換対象の既存本文は出力しない。
+                    continue
 
             new_lines.append(line)
 
@@ -163,23 +161,17 @@ class Note:
 
         if capturing and not replaced:
             if new_content:
-                new_lines.extend(
-                    new_content.splitlines()
-                )
+                new_lines.extend(new_content.splitlines())
             replaced = True
 
         if not replaced:
             if new_lines and new_lines[-1] != "":
                 new_lines.append("")
-
             new_lines.append(f"## {target_heading}")
-
             if new_content:
-                new_lines.extend(
-                    new_content.splitlines()
-                )
+                new_lines.extend(new_content.splitlines())
 
-        self.content = "\n".join(new_lines)
+        self.content = "\\n".join(new_lines)
         self.save()
 
     def get_content_by_heading(self, target_heading: str) -> str | None:
